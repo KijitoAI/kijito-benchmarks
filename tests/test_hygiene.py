@@ -20,9 +20,10 @@ MODULES = ["kijito_bench", "kijito_bench.client", "kijito_bench.llm", "kijito_be
            "kijito_bench.baselines", "kijito_bench.longmemeval", "kijito_bench.stale",
            "kijito_bench.stale_agent", "kijito_bench.groupmembench"]
 
+# 2026-12-02: the company domain (07726d00...) was removed from this list on purpose: the README now
+# links the maker's site, at the owner's request. Every other entry stays forbidden.
 _FORBIDDEN_TOKEN_SHA16 = {
     "06b9a6eacd7a77b9",
-    "07726d002663c303",
     "0b2319dc1ccf7803",
     "0c087a00700e6e97",
     "179f42aeeca9a72b",
