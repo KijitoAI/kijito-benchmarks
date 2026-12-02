@@ -389,3 +389,7 @@ The tests run offline against an in-memory fake of the MCP endpoint and fake mod
 (batching, retries, reply parsing, the cap refusal), every arm's ingest and recall calls, prompts, judge
 parsing, metrics, resume and caching, and a scan of every file in the repository for secrets and
 machine-specific paths.
+
+---
+
+Built by [Arcada Labs](https://arcadalabs.com/?utm_source=github&utm_medium=readme&utm_campaign=kijito-benchmarks).
