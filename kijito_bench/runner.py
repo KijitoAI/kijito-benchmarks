@@ -67,7 +67,8 @@ def run_manifest(seed=None, dataset_paths=None):
     return {
         "git_commit": commit or None,
         "git_dirty": dirty,
-        "hostname": socket.gethostname(),
+        # BENCH_REDACT_HOST=1 records "redacted" instead of the machine name (for a run you will publish).
+        "hostname": "redacted" if os.environ.get("BENCH_REDACT_HOST") else socket.gethostname(),
         "platform": platform.platform(),
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "seed": seed,

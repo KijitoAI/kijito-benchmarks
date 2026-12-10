@@ -11,7 +11,8 @@ from kijito_bench import client as kapi  # noqa: E402
 
 
 class FakeKijito:
-    """Speaks just enough of /mcp/ (tools/list, tools/call for remember_batch/recall/get/relate) and
+    """Speaks just enough of /mcp/ (tools/list, tools/call for remember_batch/recall/get/relate, and
+    correct/fade/update for the revocation track: a corrected or faded memory leaves recall) and
     /api/version, rendering recall replies in the service's two shapes: the DETAILED form (header line,
     belief line, UNTRUSTED fence) and, with lean=True, the LEAN one-line form (the default reply unless
     explain=true). Recall ranks by shared-word count, so tests control what comes back.
@@ -34,7 +35,8 @@ class FakeKijito:
         self.rate_limit_first = kw.get("rate_limit_first", 0)
         self.sse = kw.get("sse", False)
         self.tools = kw.get("tools", ["kijito_remember_batch", "kijito_recall", "kijito_get",
-                                      "kijito_remember", "kijito_relate"])
+                                      "kijito_remember", "kijito_relate", "kijito_correct", "kijito_fade",
+                                      "kijito_update"])
         self.blind = kw.get("blind")
         self.lean = kw.get("lean", False)
         self.memory_limit = kw.get("memory_limit")
@@ -101,6 +103,20 @@ class FakeKijito:
                              f" — if [{new}] replaces it, link them")
             self._last_batch[proj] = ids
             return self._ok(text)
+        if name == "kijito_correct":          # the original leaves recall; the correction is a new memory
+            oid = args["original_id"]
+            self.mem[oid]["retired"] = True
+            mid = self.next_id
+            self.next_id += 1
+            self.mem[mid] = {"content": args["content"], "project": args.get("project"),
+                             "scope": "project" if args.get("project") else "global"}
+            return self._ok(f"Correction [{mid}] replaces [{oid}]\nimportance: 0.50 (inherited from the original)")
+        if name == "kijito_fade":
+            self.mem[args["id"]]["retired"] = True
+            return self._ok(f"Faded [{args['id']}] (out of recall; confidence UNCHANGED — still believed-true).")
+        if name == "kijito_update":
+            self.mem[args["id"]]["content"] = args["content"]
+            return self._ok(f"Updated [{args['id']}]")
         if name == "kijito_relate":
             self.relations.append((args["from_id"], args["to_id"], args["rel_type"]))
             return self._ok(f"Related [{args['from_id']}] -> [{args['to_id']}] ({args['rel_type']})")
@@ -111,8 +127,8 @@ class FakeKijito:
         if name == "kijito_recall":
             q = set(args["query"].lower().split())
             proj = args.get("project") if args.get("scope") == "project" else None
-            pool = [(i, m) for i, m in self.mem.items()
-                    if proj is None or self.leak_projects or m["project"] == proj]
+            pool = [(i, m) for i, m in self.mem.items() if not m.get("retired")
+                    and (proj is None or self.leak_projects or m["project"] == proj)]
             scored = sorted(((len(q & set(m["content"].lower().split())), i, m) for i, m in pool),
                             key=lambda x: (-x[0], x[1]))
             hits = [(i, m) for s, i, m in scored if s > 0][: int(args.get("limit", 10))]
