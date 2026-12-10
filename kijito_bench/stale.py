@@ -46,6 +46,14 @@ live scenario and every recall is leak-checked (a memory from another project ma
 --blind declares that the key's ACCOUNT is enrolled in the keyword index over encrypted content (an
 account setting, not per project; GET /api/fts-blind/status is checked and recorded).
 
+OTHER STORES (--store, default kijito). The same turn notes can be written into any store that implements
+kijito_bench.stores (--store memory_md: one MEMORY.md per scenario, loaded whole; or
+--store package.module:Class for your own adapter): store.ingest(<prefix><uid>, notes) once per scenario,
+then store.context(<prefix><uid>, probe, k) per probe is the reader's `[Conversation History]`. Reader,
+judge, metrics, items log and scorecard are the same; the manifest's "store" block names the store.
+The Kijito-only checks (scope canary, kijito_get leak check, keyword index) run for --store kijito; another
+store runs its own preflight()/problems() if it has them.
+
 Run: python -m kijito_bench.stale --n 5 --api-key-file KEYFILE --api-project-prefix stale-run1- --out sc.json
 """
 import argparse
@@ -458,6 +466,74 @@ def kijito_api_contexts(items, k, api, cache=None, digest=None, dataset_sha=None
     return out, errors
 
 
+def store_contexts(items, k, store, cache=None, dataset_sha=None, store_tag=None, project_prefix="",
+                   trace=None, timings=None):
+    """({(uid, dim): [context_text, meta_json]}, {(uid, dim): error}) through any kijito_bench.stores
+    store: per scenario, refuse a scope that already holds memories, ingest every note in chronological
+    order, then store.context() for each probe. A scenario is served from the cache only when all three
+    probes hit; a failure is an error, never cached."""
+    from .stores import store_context, store_is_empty, store_preflight
+    name = (getattr(store, "name", None) or type(store).__name__)
+    out, errors, misses = {}, {}, []
+    for it in items:
+        keys = {d: _cache_key(cache, it["uid"], d, name, k, "store", dataset_sha, api_tag=store_tag)
+                for d in _DIMS}
+        hits = {d: (cache.get(keys[d]) if cache is not None else None) for d in _DIMS}
+        if all(h is not None and len(h) == 2 for h in hits.values()):
+            for d in _DIMS:
+                out[(it["uid"], d)] = hits[d]
+        else:
+            misses.append((it, keys))
+    if not misses:
+        return out, errors
+    store_preflight(store, project_prefix)
+    for n_done, (it, keys) in enumerate(misses, 1):
+        uid = it["uid"]
+        scope = f"{project_prefix}{uid}"
+        notes = scenario_notes_flat(it)
+        t0 = time.time()
+        try:
+            if not store_is_empty(store, scope):
+                raise RuntimeError(f"scope {scope!r} already holds memories (an earlier run?); use a fresh "
+                                   f"--api-project-prefix")
+            ids = store.ingest(scope, notes) if notes else []
+        except Exception as e:
+            for d in _DIMS:
+                errors[(uid, d)] = f"ingest: {type(e).__name__}: {e}"
+            print(f"[stale] {name} ingest failed for {uid}: {type(e).__name__}: {e}", file=sys.stderr)
+            continue
+        t1 = time.time()
+        rec_t = {}
+        for d in _DIMS:
+            tr = time.time()
+            try:
+                text, n_mem = store_context(store, scope, it["probing_queries"][f"{d}_query"], k)
+            except Exception as e:
+                errors[(uid, d)] = f"recall: {type(e).__name__}: {e}"
+                print(f"[stale] {name} recall failed for {uid}/{d}: {type(e).__name__}: {e}", file=sys.stderr)
+                continue
+            rec_t[d] = round(time.time() - tr, 3)
+            ctx = [text, json.dumps({"uid": uid, "dim": d, "scope": scope, "n": int(n_mem)})]
+            out[(uid, d)] = ctx
+            if cache is not None:
+                cache.put(keys[d], ctx)
+        t_rec = {"n_notes": len(notes), "n_ids": len(ids), "ingest_s": round(t1 - t0, 3), "recall_s": rec_t,
+                 "total_s": round(time.time() - t0, 3)}
+        if timings is not None:
+            timings[uid] = t_rec
+        if trace is not None:
+            trace.append({"uid": uid, "scope": scope, **t_rec})
+        print(f"[stale] {name} {n_done}/{len(misses)} {uid} ingested {len(notes)} notes, 3 probes in "
+              f"{time.time() - t0:.1f}s", file=sys.stderr)
+    return out, errors
+
+
+def store_history(ctx):
+    """(history_text, n_memories) for a store_contexts() retrieval: the store's context text verbatim."""
+    meta = json.loads(ctx[1]) if len(ctx) > 1 else {}
+    return (ctx[0] or "(no relevant memories found)"), int(meta.get("n", 0))
+
+
 def api_history(ctx, api_ctx: str, ctx_order: str = "rank"):
     """(history_text, n_memories) for an API retrieval. mcp_text = the reply verbatim (what an agent
     reads; an empty reply is the server's own "No memories found." text); contents = the parsed
@@ -621,7 +697,11 @@ def run(n=10, k=10, model="qwen3.5:9b-mlx-bf16", seed=20261024, agent_provider="
         judge_model=None, judge_provider=None, data_path=None, items_log=None, context_cache=None,
         qids_file=None, shard=None, ctx_order="rank", via_api=None, api_key_file=None,
         api_ctx="mcp_text", api_project_prefix="", api_explain=False, api_trace=None,
-        retrieval_only=False, blind=False, _api_client=None) -> dict:
+        retrieval_only=False, blind=False, _api_client=None, store=None) -> dict:
+    """`store`: None or a KijitoStore = the Kijito arm through the API (via_api / api_key_file /
+    _api_client); any other kijito_bench.stores store = the same protocol through that store."""
+    from .stores import is_kijito, store_fingerprint, store_info, store_problems
+    generic = store is not None and not is_kijito(store)
     _BLIND["on"] = bool(blind)
     judge_model = judge_model or model
     judge_provider = judge_provider or agent_provider
@@ -632,40 +712,51 @@ def run(n=10, k=10, model="qwen3.5:9b-mlx-bf16", seed=20261024, agent_provider="
                 "anthropic": "ANTHROPIC_API_KEY"}.get(prov)
         if envk and not os.environ.get(envk):
             return {"status": "skipped", "reason": f"{envk} not set (needed for provider {prov!r})"}
-    # The Kijito arm runs through a Kijito service's MCP endpoint (kijito_api_contexts).
-    if not (via_api or _api_client is not None):
-        return {"status": "skipped", "reason": "the Kijito arm runs through the API: pass --via-api BASE_URL "
-                                               "and --api-key-file"}
-    if api_ctx not in ("mcp_text", "contents"):
-        return {"status": "skipped", "reason": f"--api-ctx must be mcp_text or contents (got {api_ctx!r})"}
-    if ctx_order != "rank" and api_ctx == "mcp_text":
-        return {"status": "skipped", "reason": "--ctx-order chrono reorders memory bodies; it needs "
-                                               "--api-ctx contents (the MCP reply text is shown "
-                                               "verbatim, in the server's order)"}
-    from .client import MemoryCapReached, api_arm_info, blind_status, connect
-    api, why = connect(via_api, api_key_file, _api_client)
-    if api is None:
-        return {"status": "skipped", "reason": why}
-    api_info = api_arm_info(api, via_api, ctx_render=api_ctx, k=k, project_prefix=api_project_prefix,
-                            explain=api_explain, blind=_blind_on(), project_per="scenario")
-    lim = api_info.get("recall_limit_max")
-    if lim is not None and k > lim:
-        print(f"[stale] WARNING: k={k} exceeds kijito_recall's declared limit maximum {lim}; the service "
-              f"may return fewer than k memories.", file=sys.stderr)
-    # api_ingest_tag names WHERE the haystack was written (server + build + namespace); api_tag adds
-    # the recall reply FORM and keys the reply cache + the resume sentinel.
-    api_ingest_tag = (f"{api_info['base_host']}|commit={api_info['server_commit']}"
-                      f"|prefix={api_project_prefix}")
-    api_tag = f"{api_ingest_tag}|recall_explain={'on' if api_explain else 'off'}"
-    if _blind_on():
-        bs = blind_status(api)
-        api_info["blind"]["status"] = bs
-        if not (bs.get("active") and bs.get("index_exists")):
-            return {"status": "refused",
-                    "reason": "REFUSED: --blind needs the key's account enrolled in the keyword index over "
-                              "encrypted content (turn on Keyword search at https://kijito.ai/account; a scoped API key "
-                              "cannot enrol). "
-                              f"GET /api/fts-blind/status says: {bs}"}
+    api = api_info = None
+    sinfo = store_tag = None
+    if generic:
+        if blind:
+            return {"status": "skipped", "reason": "--blind is a Kijito account setting; it does not apply to "
+                                                   f"--store {getattr(store, 'name', store)!r}"}
+        if ctx_order != "rank":
+            return {"status": "skipped", "reason": "--ctx-order chrono applies to the Kijito arm only; another "
+                                                   "store's context is shown as the store returns it"}
+        sinfo, store_tag = store_info(store), store_fingerprint(store)
+    else:
+        # The Kijito arm runs through a Kijito service's MCP endpoint (kijito_api_contexts).
+        if not (via_api or _api_client is not None):
+            return {"status": "skipped", "reason": "the Kijito arm runs through the API: pass --via-api BASE_URL "
+                                                   "and --api-key-file"}
+        if api_ctx not in ("mcp_text", "contents"):
+            return {"status": "skipped", "reason": f"--api-ctx must be mcp_text or contents (got {api_ctx!r})"}
+        if ctx_order != "rank" and api_ctx == "mcp_text":
+            return {"status": "skipped", "reason": "--ctx-order chrono reorders memory bodies; it needs "
+                                                   "--api-ctx contents (the MCP reply text is shown "
+                                                   "verbatim, in the server's order)"}
+        from .client import MemoryCapReached, api_arm_info, blind_status, connect
+        api, why = connect(via_api, api_key_file, _api_client)
+        if api is None:
+            return {"status": "skipped", "reason": why}
+        api_info = api_arm_info(api, via_api, ctx_render=api_ctx, k=k, project_prefix=api_project_prefix,
+                                explain=api_explain, blind=_blind_on(), project_per="scenario")
+        lim = api_info.get("recall_limit_max")
+        if lim is not None and k > lim:
+            print(f"[stale] WARNING: k={k} exceeds kijito_recall's declared limit maximum {lim}; the service "
+                  f"may return fewer than k memories.", file=sys.stderr)
+        # api_ingest_tag names WHERE the haystack was written (server + build + namespace); api_tag adds
+        # the recall reply FORM and keys the reply cache + the resume sentinel.
+        api_ingest_tag = (f"{api_info['base_host']}|commit={api_info['server_commit']}"
+                          f"|prefix={api_project_prefix}")
+        api_tag = f"{api_ingest_tag}|recall_explain={'on' if api_explain else 'off'}"
+        if _blind_on():
+            bs = blind_status(api)
+            api_info["blind"]["status"] = bs
+            if not (bs.get("active") and bs.get("index_exists")):
+                return {"status": "refused",
+                        "reason": "REFUSED: --blind needs the key's account enrolled in the keyword index over "
+                                  "encrypted content (turn on Keyword search at https://kijito.ai/account; a scoped API key "
+                                  "cannot enrol). "
+                                  f"GET /api/fts-blind/status says: {bs}"}
     try:
         data, path, ds_sha = load_dataset(data_path)
     except Exception as e:
@@ -717,7 +808,13 @@ def run(n=10, k=10, model="qwen3.5:9b-mlx-bf16", seed=20261024, agent_provider="
         manifest["qids_file"] = {"path": qids_file, "sha256_12": qids_sha, "n": len(items)}
     if shard_n:
         manifest.update({"shard": f"{shard_idx}/{shard_n}", "shard_scenarios": len(items)})
-    manifest["kijito_arm"] = api_info
+    if generic:
+        manifest["store"] = sinfo
+    else:
+        manifest["kijito_arm"] = api_info
+        manifest["store"] = {"store": "kijito", "version": api_info.get("server_commit"),
+                             "base_url": api_info.get("base_url"),
+                             "revoke_mechanism": "not used (STALE issues no correction)"}
     digest = "api"
     cache = ContextCache(context_cache) if context_cache else None
 
@@ -729,7 +826,10 @@ def run(n=10, k=10, model="qwen3.5:9b-mlx-bf16", seed=20261024, agent_provider="
              f"qids={qids_sha}" if qids_sha else "qids=off", f"ollama_think={ollama_think()}"]
     # Answers depend on WHICH server retrieved (host + commit + namespace + reply form) and on how the
     # reply is rendered for the reader.
-    parts += [f"api={api_tag}", f"api_ctx={api_ctx}"]
+    if generic:
+        parts += [f"store={store_tag}"]
+    else:
+        parts += [f"api={api_tag}", f"api_ctx={api_ctx}"]
     resume_cfg = hashlib.sha256("\x1f".join(map(str, parts)).encode()).hexdigest()[:16]
     resume = ItemLog.load(items_log) if items_log else {}
     sentinel = resume.pop(("__config__", "__config__"), None)
@@ -744,28 +844,39 @@ def run(n=10, k=10, model="qwen3.5:9b-mlx-bf16", seed=20261024, agent_provider="
     if log is not None and sentinel is None:
         log.append(qid="__config__", arm="__config__", category=resume_cfg)
 
+    arm = (getattr(store, "name", None) or "store") if generic else "kijito"
     # Scenarios already scored cleanly need no retrieval at all.
-    todo = [it for it in items if not ((it["uid"], "kijito") in resume
-                                       and not resume[(it["uid"], "kijito")].get("error"))]
+    todo = [it for it in items if not ((it["uid"], arm) in resume
+                                       and not resume[(it["uid"], arm)].get("error"))]
     t0 = time.time()
     api_leaks, api_timings, api_ingest = {}, {}, {}
     from .client import Trace
-    _API_CANARY_STATE["api"] = None
-    try:
-        ctxs, errs = kijito_api_contexts(todo, k, api, cache=cache, digest=digest,
-                                         dataset_sha=ds_sha, api_tag=api_tag, ingest_tag=api_ingest_tag,
-                                         project_prefix=api_project_prefix, explain=api_explain,
-                                         trace=Trace(api_trace) if api_trace else None, leaks=api_leaks,
-                                         timings=api_timings, ingest_stats=api_ingest)
-    except (_APIRefused, MemoryCapReached) as e:
-        print(f"\n[stale] RUN REFUSED — {e}\n", file=sys.stderr)
-        return {"status": "refused", "reason": f"REFUSED: {e}", "manifest": manifest}
-    api_info["scope_canary"] = (_API_CANARY_STATE["api"] or "not run (no live API retrieval: all "
-                                "cached; cached leak verdicts re-asserted)")
-    api_info["calls"] = {"total": api.stats.calls, "retries": api.stats.retries,
-                         "by_tool": dict(api.stats.by_tool)}
-    api_info["ingest"] = dict(api_ingest)
-    render = lambda ctx: api_history(ctx, api_ctx, ctx_order)   # noqa: E731
+    if generic:
+        try:
+            ctxs, errs = store_contexts(todo, k, store, cache=cache, dataset_sha=ds_sha, store_tag=store_tag,
+                                        project_prefix=api_project_prefix,
+                                        trace=Trace(api_trace) if api_trace else None, timings=api_timings)
+        except Exception as e:
+            print(f"\n[stale] RUN REFUSED by the store's preflight — {e}\n", file=sys.stderr)
+            return {"status": "refused", "reason": f"REFUSED: {type(e).__name__}: {e}", "manifest": manifest}
+        render = store_history
+    else:
+        _API_CANARY_STATE["api"] = None
+        try:
+            ctxs, errs = kijito_api_contexts(todo, k, api, cache=cache, digest=digest,
+                                             dataset_sha=ds_sha, api_tag=api_tag, ingest_tag=api_ingest_tag,
+                                             project_prefix=api_project_prefix, explain=api_explain,
+                                             trace=Trace(api_trace) if api_trace else None, leaks=api_leaks,
+                                             timings=api_timings, ingest_stats=api_ingest)
+        except (_APIRefused, MemoryCapReached) as e:
+            print(f"\n[stale] RUN REFUSED — {e}\n", file=sys.stderr)
+            return {"status": "refused", "reason": f"REFUSED: {e}", "manifest": manifest}
+        api_info["scope_canary"] = (_API_CANARY_STATE["api"] or "not run (no live API retrieval: all "
+                                    "cached; cached leak verdicts re-asserted)")
+        api_info["calls"] = {"total": api.stats.calls, "retries": api.stats.retries,
+                             "by_tool": dict(api.stats.by_tool)}
+        api_info["ingest"] = dict(api_ingest)
+        render = lambda ctx: api_history(ctx, api_ctx, ctx_order)   # noqa: E731
     t_retr = time.time() - t0
     if retrieval_only:
         # --retrieval-only: fill the context cache (and the API trace) and stop before any reader or
@@ -782,7 +893,7 @@ def run(n=10, k=10, model="qwen3.5:9b-mlx-bf16", seed=20261024, agent_provider="
         return out
     t1 = time.time()
     recs = score_items(items, ctxs, errs, (agent_provider, model), (judge_provider, judge_model),
-                       ctx_order=ctx_order, item_log=log, resume=resume, render=render)
+                       ctx_order=ctx_order, arm=arm, item_log=log, resume=resume, render=render)
     t_score = time.time() - t1
     metrics = compute_metrics(recs)
 
@@ -812,18 +923,25 @@ def run(n=10, k=10, model="qwen3.5:9b-mlx-bf16", seed=20261024, agent_provider="
         manifest["context_cache"] = {"path": context_cache, **cache.stats()}
     items_out = [{k2: v for k2, v in r.items() if k2 in ("uid", "type", "pass", "error", "error_stage")}
                  for r in recs]
+    problems = store_problems(store) if generic else {}
+    if generic:
+        manifest["store"] = store_info(store)
+    if problems:
+        print(f"\n[stale] !!! RUN INVALID: the store reported problems: {sorted(problems)}\n", file=sys.stderr)
     if api_leaks:
         print(f"\n[stale] !!! RUN INVALID: {len(api_leaks)} probe(s) recalled memories from OUTSIDE their "
               f"project (cross-scenario leak): {sorted(api_leaks)}\n", file=sys.stderr)
     sc = {
-        "status": "ran" if (metrics["errors"] == 0 and not api_leaks) else "invalid",
-        "config": {"n": len(items), "top_k": k, "seed": seed, "arm": "kijito",
+        "status": "ran" if (metrics["errors"] == 0 and not api_leaks and not problems) else "invalid",
+        "config": {"n": len(items), "top_k": k, "seed": seed, "arm": arm,
                    "reader": f"{agent_provider}:{model}", "judge": f"{judge_provider}:{judge_model}",
                    "ctx_order": ctx_order, "via_api": bool(api), "api_ctx": api_ctx if api else None},
         "manifest": manifest, "metrics": metrics, "cost": cost, "efficiency": efficiency,
         "published_reference": PUBLISHED, "items": items_out,
     }
     sc["api_leaks"] = api_leaks
+    if generic:
+        sc["store_problems"] = problems
     sc["retrieval_timing"] = api_timings
     return sc
 
@@ -839,7 +957,7 @@ def _print(sc: dict) -> None:
         return
     c, m = sc["config"], sc["metrics"]
     comp = sc["manifest"]["comparability"]
-    print(f"\nSTALE — kijito arm, k={c['top_k']}, n={c['n']} scenarios | reader={c['reader']} judge={c['judge']}")
+    print(f"\nSTALE — {c['arm']} arm, k={c['top_k']}, n={c['n']} scenarios | reader={c['reader']} judge={c['judge']}")
     ka = sc["manifest"].get("kijito_arm") or {}
     if ka.get("mode") == "api":
         print(f"kijito arm: VIA API {ka.get('base_url')} (server commit {ka.get('server_commit')}, "
@@ -866,7 +984,17 @@ def _print(sc: dict) -> None:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="STALE (implicit memory invalidation) through Kijito's public API")
+    ap = argparse.ArgumentParser(description="STALE (implicit memory invalidation) through Kijito's public API "
+                                             "or another store")
+    ap.add_argument("--store", default="kijito",
+                    help="the memory store under test: kijito (default, through --via-api), memory_md (one "
+                         "MEMORY.md per scenario, loaded whole), or package.module:Class (see "
+                         "kijito_bench/stores/template.py)")
+    ap.add_argument("--store-option", action="append", metavar="KEY=VALUE",
+                    help="a constructor option for --store package.module:Class (repeatable)")
+    ap.add_argument("--md-root", default=None, help="memory_md: directory for the MEMORY.md files (default: a temp dir)")
+    ap.add_argument("--md-budget-tokens", type=int, default=None,
+                    help="memory_md: the context budget; the oldest entries are dropped past it (default 100000)")
     ap.add_argument("--n", type=int, default=10, help="stratified (T1/T2) subset size; 0 = all 400")
     ap.add_argument("--k", type=int, default=10, help="kijito_recall limit per probe (protocol: 10)")
     ap.add_argument("--seed", type=int, default=20261024)
@@ -909,8 +1037,17 @@ def main(argv=None):
                     help="per-scenario JSONL trace (timings, recalled ids, leaks); default "
                          "<out>.api-trace.jsonl when --out is given")
     args = ap.parse_args(argv)
-    if not args.api_key_file:
-        ap.error("--api-key-file is required (the Kijito API key; see README)")
+    store = None
+    if args.store == "kijito":
+        if not args.api_key_file:
+            ap.error("--api-key-file is required (the Kijito API key; see README)")
+    else:
+        from .stores import load_store
+        opts = {"md_root": args.md_root, "md_budget_tokens": args.md_budget_tokens}
+        for kv in args.store_option or []:
+            key, _, val = kv.partition("=")
+            opts[key.strip().replace("-", "_")] = val
+        store = load_store(args.store, **{k: v for k, v in opts.items() if v is not None})
     if args.n < 0:
         ap.error("--n must be >= 0")
     items_log = args.items_log or (
@@ -920,9 +1057,9 @@ def main(argv=None):
              items_log=items_log, context_cache=args.context_cache, qids_file=args.qids_file,
              shard=args.shard, ctx_order=args.ctx_order, via_api=args.via_api,
              api_key_file=args.api_key_file, api_ctx=args.api_ctx, api_project_prefix=args.api_project_prefix,
-             api_explain=args.api_explain, retrieval_only=args.retrieval_only, blind=args.blind,
+             api_explain=args.api_explain, retrieval_only=args.retrieval_only, blind=args.blind, store=store,
              api_trace=args.api_trace or (f"{args.out}{'.shard' + args.shard.replace('/', '-') if args.shard else ''}"
-                                          f".api-trace.jsonl" if (args.out and args.via_api) else None))
+                                          f".api-trace.jsonl" if (args.out and (args.via_api or store)) else None))
     _print(sc)
     if args.out:
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)

@@ -1,0 +1,23 @@
+{
+  "system": "MEMORY.md (a plain notes file)",
+  "version": "memory_md/1",
+  "status": "self-reported",
+  "adapter": "kijito_bench/stores/memory_md.py",
+  "note": "One markdown file per scope, loaded whole into context (oldest entries dropped past 100,000 tokens). Track A revocation by appending the new fact (what an agent usually does with a notes file) and, separately, by editing the old line in place.",
+  "track_a": [
+    {
+      "label": "appending the new fact",
+      "scorecard": "track-a/append.json",
+      "items": "track-a/append.json.items.jsonl"
+    },
+    {
+      "label": "editing the old line in place",
+      "scorecard": "track-a/edit.json",
+      "items": "track-a/edit.json.items.jsonl"
+    }
+  ],
+  "track_b_pending": {
+    "raw": "not run yet",
+    "curated": "not run yet"
+  }
+}

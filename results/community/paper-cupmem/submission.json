@@ -1,0 +1,11 @@
+{
+  "system": "CUPMem (the STALE authors' system)",
+  "status": "from-the-paper",
+  "track_a_paper": false,
+  "track_b": {
+    "paper_row": "CUPMem",
+    "arm": "raw",
+    "overall": 68.0,
+    "source": "STALE paper (arXiv 2605.06527), Table 2, memory systems ingesting the raw conversations, GPT-4o-mini reader"
+  }
+}

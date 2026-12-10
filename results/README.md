@@ -7,6 +7,12 @@ One directory per published run: `results/<benchmark>/<reader>/`.
 | `items.jsonl` | One record per question (per scenario for STALE), in the harness's own items format (see "Output files" in the top-level README): the question id and type, the reader's answer, the judge's verdict (`ok`), token counts. |
 | `summary.json` | Totals recomputed from `items.jsonl`, plus the run's public facts: reader and judge models, dataset revision and sha256, split file, `k`, recall reply form, keyword-search setting, the Kijito build that answered, the run date, and notes on anything retried. |
 
+`community/` holds the "Does it stay true?" board's submissions, one directory each with a `submission.json`
+and the runners' own output files (see "Does it stay true?" in the top-level README). Its seed rows are
+ours: Kijito (Track A run 2026-12-10 on a local engine at build f6122a3f; Track B so far only the
+agent-curated arm, `stale-agent-curated/`, with raw ingest not yet run on this harness), the MEMORY.md
+baseline (Track A), and the STALE paper's published raw-ingest Track B numbers.
+
 `stale-agent-curated/distill-cache.jsonl.gz` is the ingest agent's per-session distillations, shared by
 both STALE agent-curated arms (see "Rerunning with the published distillations" in the top-level README).
 

@@ -1,0 +1,11 @@
+{
+  "system": "Mem0",
+  "status": "from-the-paper",
+  "track_a_paper": true,
+  "track_b": {
+    "paper_row": "mem-0",
+    "arm": "raw",
+    "overall": 8.3,
+    "source": "STALE paper (arXiv 2605.06527), Table 2, memory systems ingesting the raw conversations, GPT-4o-mini reader"
+  }
+}

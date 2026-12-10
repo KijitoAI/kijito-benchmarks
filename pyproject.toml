@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kijito-benchmarks"
 version = "0.1.0"
-description = "Harness for running LongMemEval, STALE and GroupMemBench against Kijito through its public MCP endpoint"
+description = "Harness for running LongMemEval, STALE, GroupMemBench and the revocation situations against Kijito (or any memory store)"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
@@ -19,7 +19,7 @@ dependencies = [
 test = ["pytest>=8"]
 
 [tool.setuptools]
-packages = ["kijito_bench"]
+packages = ["kijito_bench", "kijito_bench.stores"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

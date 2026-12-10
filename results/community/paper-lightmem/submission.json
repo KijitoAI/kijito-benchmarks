@@ -1,0 +1,11 @@
+{
+  "system": "LightMem",
+  "status": "from-the-paper",
+  "track_a_paper": false,
+  "track_b": {
+    "paper_row": "LightMem",
+    "arm": "raw",
+    "overall": 17.8,
+    "source": "STALE paper (arXiv 2605.06527), Table 2, memory systems ingesting the raw conversations, GPT-4o-mini reader"
+  }
+}

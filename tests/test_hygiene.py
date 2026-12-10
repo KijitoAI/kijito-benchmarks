@@ -18,7 +18,9 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODULES = ["kijito_bench", "kijito_bench.client", "kijito_bench.llm", "kijito_bench.runner",
            "kijito_bench.baselines", "kijito_bench.longmemeval", "kijito_bench.stale",
-           "kijito_bench.stale_agent", "kijito_bench.groupmembench"]
+           "kijito_bench.stale_agent", "kijito_bench.groupmembench", "kijito_bench.stores",
+           "kijito_bench.stores.kijito", "kijito_bench.stores.memory_md", "kijito_bench.stores.template",
+           "kijito_bench.revocation", "kijito_bench.revocation_situations", "kijito_bench.board"]
 
 # 2026-12-02: the company domain (07726d00...) was removed from this list on purpose: the README now
 # links the maker's site, at the owner's request. Every other entry stays forbidden.
