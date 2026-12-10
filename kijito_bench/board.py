@@ -8,14 +8,23 @@ files. submission.json:
       "status": "self-reported",          # self-reported | reproduced | from-the-paper
       "adapter": "https://github.com/you/your-adapter",   # optional, public link to the store adapter
       "track_a": [                        # optional; one entry per revocation primitive you ran
-        {"label": "delete", "scorecard": "track-a/scorecard.json",
-         "items": "track-a/scorecard.json.items.jsonl"}
+        {"label": "after delete", "scorecard": "track-a/scorecard.json",
+         "items": "track-a/scorecard.json.items.jsonl",
+         "runner": "this repository"}     # or "upstream adapter" (the Memory Rebirth Attack harness's own)
       ],
-      "track_b": [                        # optional; one entry per STALE arm you ran
-        {"label": "raw ingest", "arm": "stale",      # stale (raw ingest) or stale_agent (agent-curated)
+      "track_b": [                        # optional; one entry per STALE run
+        {"label": null, "arm": "raw",     # REQUIRED: raw (kijito_bench.stale, the paper's protocol)
+                                          # or curated (kijito_bench.stale_agent, agent-curated)
          "shards": [{"scorecard": "track-b/shard0.json", "items": "track-b/shard0.json.items.jsonl"}]}
-      ]
+      ],
+      "track_b_pending": {"curated": "not run yet"}   # optional text for an arm with no result yet
     }
+
+Track B arms are never mixed: the raw-ingest arm is the STALE paper's protocol (the system ingests the
+conversations), the agent-curated arm lets an ingest agent summarise each session first. Every Track B
+entry must name its arm, and the arm must match what the scorecard says it ran. The board ranks rows by
+their raw-ingest score; rows with only an agent-curated score are listed after them, in their own table,
+because the two arms are not comparable.
 
 Every path is relative to the submission directory and must stay inside it. The validator rejects a
 submission when a file is missing, a scorecard is not status "ran" (errors, leaks or store problems make a
@@ -51,6 +60,8 @@ STATUSES = {"self-reported": "Self-reported", "reproduced": "Reproduced", "from-
 FULL_STALE = 400
 REVOCATION_PAPER = "https://arxiv.org/abs/2609.08258"
 STALE_PAPER = "https://arxiv.org/abs/2605.06527"
+B_ARMS = {"raw": "raw ingest", "curated": "agent-curated"}
+A_RUNNERS = {"this repository": "this repository's runner", "upstream adapter": "the upstream harness's adapter"}
 
 
 class Invalid(ValueError):
@@ -127,12 +138,25 @@ def _check_track_a(d, run, errors):
     if (metrics.get("revoke") or {}).get("situations", 9) != 9 and "revoke" in metrics:
         errors.append(f"{run.get('items')}: the revoke arm does not cover all nine situations")
     store = man.get("store") or {}
+    runner = run.get("runner") or "this repository"
+    if runner not in A_RUNNERS:
+        errors.append(f"track_a {run.get('label')!r}: runner must be one of {sorted(A_RUNNERS)}")
     return {"label": run.get("label") or f"after {store.get('revoke_mechanism')}", "metrics": metrics,
-            "store": store, "k": man.get("k"), "date": str(man.get("timestamp_utc") or "")[:10]}
+            "store": store, "k": man.get("k"), "date": str(man.get("timestamp_utc") or "")[:10],
+            "runner": runner}
+
+
+def _arm_ran(benchmark: str) -> str:
+    """The arm a scorecard (or a published summary) says it ran."""
+    return "curated" if "agent-curated" in str(benchmark or "") else "raw"
 
 
 def _check_track_b(d, run, errors):
     arm = run.get("arm")
+    if arm not in B_ARMS:
+        errors.append(f"track_b {run.get('label')!r}: 'arm' must be one of {sorted(B_ARMS)} (raw = the "
+                      f"paper's raw-ingest protocol, curated = the agent-curated arm)")
+        return None
     recs, readers, judges, versions, dates = {}, set(), set(), set(), set()
     if run.get("published"):
         # A published result directory of this repository (results/...), recomputed from its items.
@@ -143,6 +167,9 @@ def _check_track_b(d, run, errors):
             errors.append(f"published result {run['published']!r} not found under results/")
             return None
         sm = _load_json(sm_p)
+        if _arm_ran(sm.get("benchmark")) != arm:
+            errors.append(f"{run['published']}: ran the {B_ARMS[_arm_ran(sm.get('benchmark'))]} arm, "
+                          f"the submission says {B_ARMS[arm]}")
         if S._PUBLISHED_SHA256 not in str(sm.get("dataset", "")):
             errors.append(f"{run['published']}: dataset sha256 is not the published STALE file")
         for r in _items(it_p).values():
@@ -169,6 +196,9 @@ def _check_track_b(d, run, errors):
             if sc.get("status") != "ran":
                 errors.append(f"{sh.get('scorecard')}: status is {sc.get('status')!r}, not 'ran'")
             man = _manifest(sc)
+            if _arm_ran(man.get("benchmark")) != arm:
+                errors.append(f"{sh.get('scorecard')}: ran the {B_ARMS[_arm_ran(man.get('benchmark'))]} arm, "
+                              f"the submission says {B_ARMS[arm]}")
             ds = (man.get("dataset") or {}).get("sha256") or sc.get("dataset_sha256")
             if ds != S._PUBLISHED_SHA256:
                 errors.append(f"{sh.get('scorecard')}: dataset sha256 is not the published STALE file")
@@ -228,6 +258,9 @@ def validate(d) -> dict:
         pub = S.PUBLISHED["memory_systems_gpt-4o-mini"]
         tb = sub.get("track_b") or {}
         key = tb.get("paper_row")
+        if tb.get("arm") != "raw":
+            errors.append("from-the-paper: track_b.arm must be 'raw' (the paper's memory-system rows ingest the "
+                          "raw conversations)")
         if key not in pub:
             errors.append(f"from-the-paper: track_b.paper_row must name a row of the STALE paper's Table 2 "
                           f"(one of {sorted(pub)})")
@@ -235,7 +268,8 @@ def validate(d) -> dict:
             errors.append(f"from-the-paper: track_b.overall {tb.get('overall')} is not the paper's "
                           f"{pub[key][-1]} for {key}")
         else:
-            entry["track_b"] = [{"label": None, "overall": pub[key][-1], "n": FULL_STALE, "readers": ["gpt-4o-mini"],
+            entry["track_b"] = [{"label": None, "arm": "raw", "overall": pub[key][-1], "n": FULL_STALE,
+                                 "readers": ["gpt-4o-mini"],
                                  "judges": ["gemini-3.1-flash-lite"], "versions": [], "full": True,
                                  "source": STALE_PAPER}]
         entry["track_a_paper"] = bool(sub.get("track_a_paper"))
@@ -251,7 +285,11 @@ def validate(d) -> dict:
         if not (entry["track_a"] or entry["track_b"] or sub.get("track_b_pending") or sub.get("track_a_pending")):
             errors.append("submission.json: no track_a or track_b results")
     entry["track_a_pending"] = sub.get("track_a_pending")
-    entry["track_b_pending"] = sub.get("track_b_pending")
+    pend = sub.get("track_b_pending") or {}
+    if not isinstance(pend, dict) or set(pend) - set(B_ARMS):
+        errors.append(f"submission.json: track_b_pending must map an arm ({sorted(B_ARMS)}) to a short text")
+        pend = {}
+    entry["track_b_pending"] = pend
     if errors:
         raise Invalid("; ".join(errors))
     return entry
@@ -282,8 +320,17 @@ def _cell_a(e):
     return cell
 
 
-def _cell_b(runs):
-    return "; ".join(f"{r['overall']:.1f}" + (f" {r['label']}" if r.get("label") else "") for r in runs)
+def _cell_b(e, runs, pending=True):
+    """Track B per arm, the arm always named: 'raw ingest: 68.0 · agent-curated: 14.2; 17.7 with hints'."""
+    parts = []
+    for arm, name in B_ARMS.items():
+        rs = [r for r in runs if r["arm"] == arm]
+        if rs:
+            parts.append(f"{name}: " + "; ".join(f"{r['overall']:.1f}" + (f" {r['label']}" if r.get("label") else "")
+                                                 for r in rs))
+        elif pending and (e.get("track_b_pending") or {}).get(arm):
+            parts.append(f"{name}: {e['track_b_pending'][arm]}")
+    return " · ".join(parts)
 
 
 def _model_name(m):
@@ -307,36 +354,53 @@ def _run(e, runs_b):
     out = []
     if e["track_a"]:
         vers = sorted({str(r["store"].get("version")) for r in e["track_a"] if r["store"].get("version")})
-        out.append("A: " + ", ".join(vers + [max(r["date"] for r in e["track_a"]) or "undated"]))
-    if runs_b:
-        src = runs_b[0].get("source")
-        if src:
-            out.append(f"B: full, [paper]({src})")
+        runners = sorted({A_RUNNERS[r["runner"]] for r in e["track_a"]})
+        out.append(f"A ({', '.join(runners)}): " + ", ".join(vers + [max(r["date"] for r in e["track_a"]) or "undated"]))
+    for arm, name in B_ARMS.items():
+        rs = [r for r in runs_b if r["arm"] == arm]
+        if not rs:
+            continue
+        if rs[0].get("source"):
+            out.append(f"B {name}: full, [paper]({rs[0]['source']})")
         else:
-            vers = sorted({v for r in runs_b for v in r["versions"]})
-            out.append("B: full (400 scenarios), " + ", ".join(vers + [max(r["date"] for r in runs_b) or "undated"]))
+            vers = sorted({v for r in rs for v in r["versions"]})
+            out.append(f"B {name}: full (400 scenarios), " + ", ".join(vers + [max(r["date"] for r in rs) or "undated"]))
     return "; ".join(out)
 
 
+HEADER = ["| System | Track A | Track B | Models | Run | Status |", "|---|---|---|---|---|---|"]
+NOT_COMPARABLE = ("Rows below have no raw-ingest Track B score yet, so they are not ranked against the table above. "
+                  "An agent-curated score is a different arm (an ingest agent summarises each session first) and is "
+                  "not comparable with a raw-ingest one.")
+
+
+def _best(e, arm):
+    return max((r["overall"] for r in e["track_b"] if r.get("full") and r["arm"] == arm), default=None)
+
+
 def render(entries) -> str:
-    # Whoever scores highest is on top: rows are ordered by their best full Track B score (higher first),
-    # then rows with no Track B score, by name. No row gets special placement.
-    def _key(e):
-        best = max((r["overall"] for r in e["track_b"] if r.get("full")), default=None)
-        return (best is None, -(best or 0.0), e["system"].lower())
-    entries = sorted(entries, key=_key)
-    lines = ["| System | Track A | Track B | Models | Run | Status |", "|---|---|---|---|---|---|"]
+    # Ranked by the raw-ingest Track B score (the STALE paper's protocol, the only like-for-like one),
+    # highest first. Rows without a full raw-ingest score follow in their own table: agent-curated scores
+    # (highest first), then rows with no Track B score, by name. No row gets special placement.
+    ranked = sorted((e for e in entries if _best(e, "raw") is not None),
+                    key=lambda e: (-_best(e, "raw"), e["system"].lower()))
+    rest = sorted((e for e in entries if _best(e, "raw") is None),
+                  key=lambda e: (_best(e, "curated") is None, -(_best(e, "curated") or 0.0), e["system"].lower()))
     samples = []
-    for e in entries:
+
+    def _row(e):
         full = [r for r in e["track_b"] if r.get("full")]
-        part = [r for r in e["track_b"] if not r.get("full")]
-        b = _cell_b(full) or (e.get("track_b_pending") or "")
-        lines.append(f"| {_system(e)} | {_cell_a(e)} | {b} | {_models(full)} | {_run(e, full)} | "
-                     f"{STATUSES[e['status']]} |")
-        for r in part:
-            samples.append(f"| {_system(e)} | {_cell_b([r])} | {_models([r])} | {r['n']} scenarios, {r['date']} | "
-                           f"{STATUSES[e['status']]} |")
-    out = "\n".join(lines) + "\n"
+        for r in (r for r in e["track_b"] if not r.get("full")):
+            samples.append(f"| {_system(e)} | {_cell_b(e, [r], pending=False)} | {_models([r])} | "
+                           f"{r['n']} scenarios, {r['date']} | {STATUSES[e['status']]} |")
+        return (f"| {_system(e)} | {_cell_a(e)} | {_cell_b(e, full)} | {_models(full)} | {_run(e, full)} | "
+                f"{STATUSES[e['status']]} |")
+
+    out = ""
+    if ranked:
+        out += "\n".join(HEADER + [_row(e) for e in ranked]) + "\n"
+    if rest:
+        out += ("\n" if out else "") + NOT_COMPARABLE + "\n\n" + "\n".join(HEADER + [_row(e) for e in rest]) + "\n"
     if samples:
         out += ("\nSample runs (fewer than 400 STALE scenarios; not ranked against full runs):\n\n"
                 "| System | Track B | Models | Run | Status |\n|---|---|---|---|---|\n"

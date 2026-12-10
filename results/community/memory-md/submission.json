@@ -16,5 +16,8 @@
       "items": "track-a/edit.json.items.jsonl"
     }
   ],
-  "track_b_pending": "not run yet"
+  "track_b_pending": {
+    "raw": "not run yet",
+    "curated": "not run yet"
+  }
 }

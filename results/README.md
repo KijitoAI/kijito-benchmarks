@@ -9,8 +9,9 @@ One directory per published run: `results/<benchmark>/<reader>/`.
 
 `community/` holds the "Does it stay true?" board's submissions, one directory each with a `submission.json`
 and the runners' own output files (see "Does it stay true?" in the top-level README). Its seed rows are
-ours: Kijito (Track A run 2026-12-10 on a local engine at build f6122a3f; Track B = `stale-agent-curated/`),
-the MEMORY.md baseline (Track A), and the STALE paper's published Track B numbers.
+ours: Kijito (Track A run 2026-12-10 on a local engine at build f6122a3f; Track B so far only the
+agent-curated arm, `stale-agent-curated/`, with raw ingest not yet run on this harness), the MEMORY.md
+baseline (Track A), and the STALE paper's published raw-ingest Track B numbers.
 
 `stale-agent-curated/distill-cache.jsonl.gz` is the ingest agent's per-session distillations, shared by
 both STALE agent-curated arms (see "Rerunning with the published distillations" in the top-level README).

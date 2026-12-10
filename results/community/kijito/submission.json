@@ -1,7 +1,7 @@
 {
   "system": "Kijito",
   "status": "self-reported",
-  "note": "Run by the Kijito team with this repository's runners. Track A: a local engine at build f6122a3f (the build serving api.kijito.ai on 2026-12-10), one fresh account, every situation in its own project; the local engine used the macOS build of the same patched graph-database release as the hosted service. Track B: the published agent-curated arm in results/stale-agent-curated (build 3980896f, 2026-10-29), update hints ignored and acted on.",
+  "note": "Run by the Kijito team with this repository's runners. Track A: a local engine at build f6122a3f (the build serving api.kijito.ai on 2026-12-10), one fresh account, every situation in its own project; the local engine used the macOS build of the same patched graph-database release as the hosted service. Track B: only the agent-curated arm so far, the published run in results/stale-agent-curated (build 3980896f, 2026-10-29), update hints ignored and acted on.",
   "track_a": [
     {
       "label": "after kijito_correct",
@@ -22,13 +22,16 @@
   "track_b": [
     {
       "label": null,
-      "arm": "stale_agent",
+      "arm": "curated",
       "published": "results/stale-agent-curated/hints-off"
     },
     {
       "label": "with update hints",
-      "arm": "stale_agent",
+      "arm": "curated",
       "published": "results/stale-agent-curated/hints-on"
     }
-  ]
+  ],
+  "track_b_pending": {
+    "raw": "not run yet on this harness"
+  }
 }

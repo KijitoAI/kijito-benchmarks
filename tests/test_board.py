@@ -23,15 +23,35 @@ def test_the_seeded_submissions_validate_and_the_readme_board_is_current():
     assert {"kijito", "memory-md", "paper-cupmem", "paper-lightmem", "paper-mem0", "paper-zep"} <= names
     kj = next(e for e in entries if e["name"] == "kijito")
     assert [r["overall"] for r in kj["track_b"]] == [14.2, 17.7] and all(r["full"] for r in kj["track_b"])
+    assert {r["arm"] for r in kj["track_b"]} == {"curated"}
+    assert kj["track_b_pending"] == {"raw": "not run yet on this harness"}
+    assert all(e["track_b"][0]["arm"] == "raw" for e in entries if e["status"] == "from-the-paper")
     assert B.update_readme(check=True), "README board is stale: run python -m kijito_bench.board render"
 
 
-def test_rows_are_ordered_by_track_b_score():
+def _rows(table):
+    return [line.split("|")[1].strip() for line in table.splitlines()
+            if line.startswith("| ") and not line.startswith("| System")]
+
+
+def test_rows_are_ranked_by_raw_ingest_and_curated_only_rows_are_set_apart():
     entries, _ = B.collect()
     table = B.render(entries)
-    order = [line.split("|")[1].strip() for line in table.splitlines()[2:] if line.startswith("| ")]
-    assert order[0].startswith("CUPMem") and order.index("LightMem") < order.index("Kijito")
-    assert order[-1].startswith("[MEMORY.md")                  # no Track B score yet: listed last
+    ranked, rest = table.split(B.NOT_COMPARABLE)
+    assert _rows(ranked) == ["CUPMem (the STALE authors' system)", "LightMem", "Mem0", "Zep"]
+    assert _rows(rest)[0] == "Kijito" and _rows(rest)[-1].startswith("[MEMORY.md")
+    kij = next(line for line in rest.splitlines() if line.startswith("| Kijito"))
+    assert "raw ingest: not run yet on this harness · agent-curated: 14.2; 17.7 with update hints" in kij
+    assert "B agent-curated: full (400 scenarios), 3980896f" in kij
+    assert all("raw ingest: " in line for line in ranked.splitlines()[2:] if line.startswith("| "))
+
+
+def test_every_track_b_cell_names_its_arm():
+    entries, _ = B.collect()
+    for line in B.render(entries).splitlines():
+        if line.startswith("| ") and not line.startswith("| System"):
+            cell = line.split("|")[3]
+            assert ("raw ingest:" in cell or "agent-curated:" in cell), line
 
 
 def _make_submission(tmp_path, monkeypatch, n_b=4):
@@ -52,7 +72,7 @@ def _make_submission(tmp_path, monkeypatch, n_b=4):
     sub = {"system": "Template", "version": "0.0.0", "status": "self-reported",
            "track_a": [{"label": "after my-revoke", "scorecard": "track-a/revoke.json",
                         "items": "track-a/revoke.json.items.jsonl"}],
-           "track_b": [{"label": None, "arm": "stale", "shards": [{"scorecard": "track-b/shard0.json",
+           "track_b": [{"label": None, "arm": "raw", "shards": [{"scorecard": "track-b/shard0.json",
                                                                  "items": "track-b/shard0.json.items.jsonl"}]}]}
     (d / "submission.json").write_text(json.dumps(sub))
     return d, sub
@@ -64,7 +84,7 @@ def test_a_submission_from_the_runners_validates(tmp_path, monkeypatch):
     assert e["track_a"][0]["metrics"]["revoke"]["revoked_returned"] == 0
     assert e["track_b"][0]["n"] == 4 and e["track_b"][0]["full"] is False
     table = B.render([e])
-    assert "Sample runs" in table and "| Template 0.0.0 | 66.7 |" in table
+    assert "Sample runs" in table and "| Template 0.0.0 | raw ingest: 66.7 |" in table
 
 
 def _rewrite(path, fn):
@@ -85,6 +105,11 @@ def _rewrite(path, fn):
     (lambda d: _rewrite(d / "submission.json", lambda o: o["track_a"][0].update(scorecard="../../etc/x.json")),
      "leaves the submission directory"),
     (lambda d: _rewrite(d / "submission.json", lambda o: o.update(status="champion")), "status must be"),
+    (lambda d: _rewrite(d / "submission.json", lambda o: o["track_b"][0].pop("arm")), "'arm' must be"),
+    (lambda d: _rewrite(d / "submission.json", lambda o: o["track_b"][0].update(arm="curated")),
+     "ran the raw ingest arm, the submission says agent-curated"),
+    (lambda d: _rewrite(d / "submission.json", lambda o: o.update(track_b_pending="soon")), "track_b_pending"),
+    (lambda d: _rewrite(d / "submission.json", lambda o: o["track_a"][0].update(runner="my laptop")), "runner"),
     (lambda d: _rewrite(d / "submission.json", lambda o: o["track_b"][0]["shards"].append(o["track_b"][0]["shards"][0])),
      "more than one shard"),
 ])
@@ -111,11 +136,15 @@ def test_paper_rows_must_match_the_published_table(tmp_path):
     d = tmp_path / "p"
     d.mkdir()
     (d / "submission.json").write_text(json.dumps({"system": "Zep", "status": "from-the-paper",
-                                                   "track_b": {"paper_row": "Zep", "overall": 60.0}}))
+                                                   "track_b": {"paper_row": "Zep", "arm": "raw", "overall": 60.0}}))
     with pytest.raises(B.Invalid, match="not the paper's"):
         B.validate(str(d))
     (d / "submission.json").write_text(json.dumps({"system": "Zep", "status": "from-the-paper",
                                                    "track_b": {"paper_row": "Zep", "overall": 6.0}}))
+    with pytest.raises(B.Invalid, match="arm must be 'raw'"):
+        B.validate(str(d))
+    (d / "submission.json").write_text(json.dumps({"system": "Zep", "status": "from-the-paper",
+                                                   "track_b": {"paper_row": "Zep", "arm": "raw", "overall": 6.0}}))
     assert B.validate(str(d))["track_b"][0]["overall"] == 6.0
 
 
@@ -130,3 +159,20 @@ def test_render_check_reports_a_stale_readme(tmp_path):
     assert B.update_readme(str(readme), str(root), check=True) is True
     assert readme.read_text().startswith("x\n") and readme.read_text().endswith("y\n")
     assert os.path.exists(readme)
+
+
+def test_a_published_run_must_name_the_arm_it_ran(tmp_path):
+    d = tmp_path / "pub"
+    d.mkdir()
+    sub = {"system": "Kijito", "status": "self-reported",
+           "track_b": [{"label": None, "published": "results/stale-agent-curated/hints-off"}]}
+    (d / "submission.json").write_text(json.dumps(sub))
+    with pytest.raises(B.Invalid, match="'arm' must be"):
+        B.validate(str(d))
+    sub["track_b"][0]["arm"] = "raw"
+    (d / "submission.json").write_text(json.dumps(sub))
+    with pytest.raises(B.Invalid, match="ran the agent-curated arm, the submission says raw ingest"):
+        B.validate(str(d))
+    sub["track_b"][0]["arm"] = "curated"
+    (d / "submission.json").write_text(json.dumps(sub))
+    assert B.validate(str(d))["track_b"][0]["overall"] == 14.2
