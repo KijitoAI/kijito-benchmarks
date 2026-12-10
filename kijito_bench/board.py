@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 
 from . import stale as S
@@ -148,7 +149,9 @@ def _check_track_b(d, run, errors):
             recs[r["qid"]] = r
         readers.add(str(sm.get("reader", "")).split(" ")[0])
         judges.add(str(sm.get("judge", "")).split(" ")[0])
-        versions.add(str(sm.get("server", "")))
+
+        mb = re.search(r"build (\w+)", str(sm.get("server", "")))
+        versions.add(mb.group(1) if mb else str(sm.get("server", "")))
         dates.add(str(sm.get("run_date_utc") or "")[:10])
         claimed = sm.get("overall_mean_of_six")
         claim_src = [(run["published"], claimed)]
@@ -220,7 +223,7 @@ def validate(d) -> dict:
         errors.append(f"submission.json: status must be one of {sorted(STATUSES)}")
     entry = {"name": os.path.basename(d), "system": sub.get("system"), "version": sub.get("version"),
              "status": status, "adapter": sub.get("adapter"), "note": sub.get("note"),
-             "track_a": [], "track_b": [], "order": sub.get("order", 100)}
+             "track_a": [], "track_b": []}
     if status == "from-the-paper":
         pub = S.PUBLISHED["memory_systems_gpt-4o-mini"]
         tb = sub.get("track_b") or {}
@@ -283,9 +286,13 @@ def _cell_b(runs):
     return "; ".join(f"{r['overall']:.1f}" + (f" {r['label']}" if r.get("label") else "") for r in runs)
 
 
+def _model_name(m):
+    return m.rsplit("/", 1)[-1]          # openai/gpt-4o-mini -> gpt-4o-mini
+
+
 def _models(runs):
-    rs = sorted({x for r in runs for x in r["readers"]})
-    js = sorted({x for r in runs for x in r["judges"]})
+    rs = sorted({_model_name(x) for r in runs for x in r["readers"]})
+    js = sorted({_model_name(x) for r in runs for x in r["judges"]})
     return f"{', '.join(rs)} / {', '.join(js)}" if rs else ""
 
 
@@ -299,18 +306,25 @@ def _system(e):
 def _run(e, runs_b):
     out = []
     if e["track_a"]:
-        out.append(f"A: 9 situations, {max(r['date'] for r in e['track_a']) or 'undated'}")
+        vers = sorted({str(r["store"].get("version")) for r in e["track_a"] if r["store"].get("version")})
+        out.append("A: " + ", ".join(vers + [max(r["date"] for r in e["track_a"]) or "undated"]))
     if runs_b:
         src = runs_b[0].get("source")
         if src:
             out.append(f"B: full, [paper]({src})")
         else:
-            out.append(f"B: full (400), {max(r['date'] for r in runs_b) or 'undated'}")
+            vers = sorted({v for r in runs_b for v in r["versions"]})
+            out.append("B: full (400 scenarios), " + ", ".join(vers + [max(r["date"] for r in runs_b) or "undated"]))
     return "; ".join(out)
 
 
 def render(entries) -> str:
-    entries = sorted(entries, key=lambda e: (e.get("order", 100), e["system"]))
+    # Whoever scores highest is on top: rows are ordered by their best full Track B score (higher first),
+    # then rows with no Track B score, by name. No row gets special placement.
+    def _key(e):
+        best = max((r["overall"] for r in e["track_b"] if r.get("full")), default=None)
+        return (best is None, -(best or 0.0), e["system"].lower())
+    entries = sorted(entries, key=_key)
     lines = ["| System | Track A | Track B | Models | Run | Status |", "|---|---|---|---|---|---|"]
     samples = []
     for e in entries:

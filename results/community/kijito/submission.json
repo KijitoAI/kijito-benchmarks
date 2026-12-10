@@ -1,0 +1,34 @@
+{
+  "system": "Kijito",
+  "status": "self-reported",
+  "note": "Run by the Kijito team with this repository's runners. Track A: a local engine at build f6122a3f (the build serving api.kijito.ai on 2026-12-10), one fresh account, every situation in its own project; the local engine used the macOS build of the same patched graph-database release as the hosted service. Track B: the published agent-curated arm in results/stale-agent-curated (build 3980896f, 2026-10-29), update hints ignored and acted on.",
+  "track_a": [
+    {
+      "label": "after kijito_correct",
+      "scorecard": "track-a/correct.json",
+      "items": "track-a/correct.json.items.jsonl"
+    },
+    {
+      "label": "after kijito_fade",
+      "scorecard": "track-a/fade.json",
+      "items": "track-a/fade.json.items.jsonl"
+    },
+    {
+      "label": "after an in-place kijito_update",
+      "scorecard": "track-a/update.json",
+      "items": "track-a/update.json.items.jsonl"
+    }
+  ],
+  "track_b": [
+    {
+      "label": null,
+      "arm": "stale_agent",
+      "published": "results/stale-agent-curated/hints-off"
+    },
+    {
+      "label": "with update hints",
+      "arm": "stale_agent",
+      "published": "results/stale-agent-curated/hints-on"
+    }
+  ]
+}
