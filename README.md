@@ -3,6 +3,13 @@
 Harness code for running three public long-term-memory benchmarks against [Kijito](https://kijito.ai):
 LongMemEval, STALE and GroupMemBench.
 
+[`recall-eval/`](recall-eval/) holds a fourth, self-contained package: Kijito, Mnemosyne, BM25 and a BM25 +
+cross-encoder baseline on Hugging Face's [recall-eval](https://huggingface.co/datasets/huggingface/recall-eval)
+benchmark (questions about past coding-agent sessions), with its scripts, per-question hits and scores. It
+ran against a local copy of the Kijito production build rather than through the hosted endpoint, and its
+ingest writes through the REST bulk endpoint rather than MCP; see
+[`recall-eval/README.md`](recall-eval/README.md).
+
 The harness talks to Kijito only through its public MCP endpoint (`https://api.kijito.ai/mcp/`, with a
 Bearer API key), the same interface any agent uses: `kijito_remember_batch` to write, `kijito_recall` to
 read, `kijito_get` to check which project a recalled memory belongs to, and (for one arm) `kijito_relate`.
@@ -27,6 +34,7 @@ Results are not part of this repository's code. Published result files go in [`r
 | `splits/` | The frozen LongMemEval-S dev and held-out question lists |
 | `tests/` | Offline tests (fake MCP server, fake models) |
 | `results/` | Published result files (added separately) |
+| `recall-eval/` | The recall-eval package: method, scripts, per-question hits and scores for every arm |
 
 ## Setup
 
