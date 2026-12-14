@@ -19,9 +19,10 @@ about eleven hours.
 A refusal is retried only when the server says when to retry (a Retry-After header: the per-minute limit, or a
 brief overload); the wait it names is honoured. A refusal without one (for example, the account is full) stops
 the run with the server's message. If the connection fails instead, the script asks the server how many
-memories the account holds (GET /api/stats): unchanged means the batch never landed and it is sent again; any
-other count stops the run, because ids it never received can't be mapped. The idmap is written as batches
-land, so a stopped run shows how far it got.
+memories the account holds (GET /api/stats), twice: 30 seconds and two minutes after the failure, because a
+dropped connection does not stop the server and a batch it is still writing reads as not landed yet. Unchanged
+both times means the batch never landed and it is sent again; any other count stops the run, because ids it
+never received can't be mapped. The idmap is written as batches land, so a stopped run shows how far it got.
 """
 import argparse
 import json
@@ -36,6 +37,7 @@ from common import SETS, messages, read_key
 UA = "Mozilla/5.0 (recall-eval harness)"
 BATCH = 60
 MAX_RETRIES = 30
+RECHECK_AFTER = (30, 120)  # seconds after a dropped connection at which the memory count is read
 
 
 class ConnectionFailed(Exception):
@@ -120,8 +122,14 @@ def main():
                     res = post(url, body, key)
                     break
                 except ConnectionFailed as e:
-                    time.sleep(30)
+                    # Read the count twice, well apart: the server may still be writing this batch after the
+                    # connection dropped, and a batch in flight reads as "not landed" (a resend would write it
+                    # twice). Only a count that stays unchanged across both reads means it never landed.
+                    time.sleep(RECHECK_AFTER[0])
                     now = memory_count(base, key)
+                    if now == (None if start is None else start + k):
+                        time.sleep(RECHECK_AFTER[1] - RECHECK_AFTER[0])
+                        now = memory_count(base, key)
                     if start is None or now is None or now != start + k or tries == 5:
                         raise SystemExit(
                             f"batch at {k}: connection failed ({e}); the account holds {now} memories, expected "
