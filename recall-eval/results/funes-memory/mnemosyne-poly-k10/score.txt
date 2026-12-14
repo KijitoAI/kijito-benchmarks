@@ -1,0 +1,9 @@
+funes-memory/questions.jsonl: 240 questions, scored on their first 8 hits. 5 got no hits.
+
+                   hit@1 hit@5 found@8     MRR  questions
+all                    0     0       0   0.000        240
+  decision             0     0       0   0.000         77
+  investigation        0     0       0   0.000         85
+  verdict              0     0       0   0.000         78
+
+reply size: median 4,386 chars

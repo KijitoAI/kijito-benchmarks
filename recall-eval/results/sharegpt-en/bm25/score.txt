@@ -1,0 +1,9 @@
+sharegpt/questions-en.jsonl: 100 questions, scored on their first 8 hits. 0 got no hits.
+
+                   hit@1 hit@5 found@8     MRR  questions
+all                   23    90      94   0.513        100
+  correction           3    21      23   0.411         23
+  follow-up           16    40      41   0.542         47
+  opening              4    29      30   0.546         30
+
+reply size: median 7,904 chars
