@@ -43,6 +43,7 @@ A control set of clean programming chats with no tool calls.
 | system | hit@1 | hit@5 | found@8 | MRR | reply chars, median |
 |---|---:|---:|---:|---:|---:|
 | **Kijito `a1beec18`, dense, limit 8** [hits](results/sharegpt-en/kijito-a1beec18-dense-limit8/) | 37 | 96 | **98** | 0.619 | 7,678 |
+| Kijito `a1beec18` on the hosted service (`api.kijito.ai`), dense, limit 8 [hits](results/sharegpt-en/kijito-a1beec18-hosted-dense-limit8/) | 39 | 97 | 98 | 0.636 | 8,348 |
 | BM25 first 30 reranked by `BAAI/bge-reranker-v2-m3` (dataset baseline) [hits](results/sharegpt-en/bm25-bge-reranker-v2-m3/) | 38 | 95 | 96 | 0.624 | 9,483 |
 | BM25 (dataset baseline) [hits](results/sharegpt-en/bm25/) | 23 | 90 | 94 | 0.513 | 7,904 |
 | Kijito `600b6b0c` (before M666), dense, limit 8 [hits](results/sharegpt-en/kijito-600b6b0c-dense-limit8/) | 37 | 95 | 97 | 0.614 | 7,412 |
@@ -50,6 +51,13 @@ A control set of clean programming chats with no tool calls.
 The dataset card's best MRR on this set is `Qwen/Qwen3-Reranker-0.6B` over BM25's first 30 (found@8 97,
 MRR 0.694); we did not run it. Kijito finds the most questions here, and the best rerankers rank the first
 answer higher (MRR).
+
+The hosted row is the same build on `api.kijito.ai`, run with the same scripts on a fresh free account on
+2026-12-14 (encrypted storage, default recall settings). It found the same 98 questions as the local run, with
+the same found or not-found outcome on all 100, and the same rank for the first answer on 88. The hit lists are
+close but not byte-identical: 55 of 100 questions return the same 8 messages, and on average 7.4 of the 8 are
+shared. The two setups differ in platform (Linux on the server, macOS locally), graph database build, storage
+(encrypted) and memory dates; we did not work out which of these reorders near-ties.
 
 ### Every arm
 
@@ -68,6 +76,7 @@ Each directory under [`results/`](results/) holds `hits.jsonl` (one line per que
 | funes-memory | `bm25`, `bm25-bge-reranker-v2-m3` | 112, 140 | the dataset's `baseline.py` |
 | funes-memory | `mnemosyne-*` | 0 to 115 | 21 Mnemosyne runs, described under "Mnemosyne" |
 | sharegpt-en | `kijito-a1beec18-dense-limit8` / `-limit10` | 98 / 98 | |
+| sharegpt-en | `kijito-a1beec18-hosted-dense-limit8` | 98 | the same build on `api.kijito.ai`, a fresh free account |
 | sharegpt-en | `kijito-600b6b0c-dense-limit8` | 97 | before M666 |
 | sharegpt-en | `kijito-600b6b0c-hybrid-limit8` | 96 | before M666, keyword search on |
 | sharegpt-en | `bm25`, `bm25-bge-reranker-v2-m3` | 94, 96 | the dataset's `baseline.py` |
@@ -92,8 +101,8 @@ output equals the published `score.txt`.
 - **Engine:** Kijito `main` at `a1beec18`, the build `api.kijito.ai` reported serving on 2026-12-14. Kijito's
   engine source is not public. The `600b6b0c` rows are the build production ran before the change described
   below.
-- **Where:** locally, on one Mac, as a single-user daemon with plaintext storage and no auth. Not on the
-  hosted service.
+- **Where:** locally, on one Mac, as a single-user daemon with plaintext storage and no auth. sharegpt-en
+  was also run on the hosted service (see its results); funes-memory was not.
 - **Embedder:** `ibm-granite/granite-embedding-english-r2` as a static int8 ONNX export, the file our
   deployment records name as production's (sha256 in `VERSIONS.md`), on CPU, with inputs truncated at 512 tokens.
 - **Recall settings:** production's, as recorded in our deployment notes (not re-read from the server at
@@ -225,12 +234,15 @@ scoring the way the harness does; its hits are byte-identical to `baseline.py`'s
 
 ## Limits
 
-- **Local, not hosted.** The Kijito numbers come from the production build run locally with production's
-  recall settings as we recorded them. The hosted service stores memories encrypted and was not measured. A
-  run there would also need a raised memory cap (38,703 memories).
-- **Not reproducible end to end by others yet.** Kijito's engine and its int8 embedder export are not public.
-  The scripts here run against any Kijito endpoint, including `https://api.kijito.ai` with an API key, but we
-  have not run them against the hosted service.
+- **funes-memory was run locally, not on the hosted service.** Its numbers come from the production build run
+  locally with production's recall settings as we recorded them. sharegpt-en was run both ways and the hosted
+  service matched the local run (98, the same outcome on all 100 questions; details under its results). A hosted
+  funes-memory run needs more than the free plan's 10,000-memory cap (38,703 memories) and about 11 hours of
+  ingest at the hosted write limit, so we have not done it.
+- **Reproducible end to end on the hosted service, not on your own machine.** Kijito's engine and its int8
+  embedder export are not public, so a local Kijito run can't be repeated outside Arcada Labs. The scripts run
+  against `https://api.kijito.ai` with a free account: our sharegpt-en run ingested 6,738 memories in 8,610 s
+  (2 h 24 min, paced at the account's 60 writes a minute) and asked the 100 questions in 174 s (50 a minute).
 - **Corpus shape.** One memory per raw transcript message is how a user would bulk-import history today, but
   Kijito is built for short, distilled memories that agents write. This measures the engine on a corpus it
   was not designed for, with no real timestamps.
@@ -259,16 +271,28 @@ scripts/rescore.sh data
 python scripts/bm25.py --data data --set funes-memory --hits out/bm25-funes.jsonl
 pip install sentence-transformers && scripts/rerank.sh data out/baseline
 
-# Kijito: ingest, then ask, against a Kijito endpoint (BASE)
-BASE=http://127.0.0.1:8765          # or https://api.kijito.ai with --api-key-file (memory.read + memory.write)
+# Kijito: ingest, then ask, against a local Kijito daemon (BASE)
+BASE=http://127.0.0.1:8765
 python scripts/kijito_ingest.py --data data --set funes-memory --base-url $BASE --idmap out/funes-idmap.jsonl
 python scripts/kijito_ask.py --questions data/funes-memory/questions.jsonl --idmap out/funes-idmap.jsonl \
   --base-url $BASE --limit 8 --hits out/kijito-funes-l8.jsonl
 (cd data && python3 score.py funes-memory/questions.jsonl ../out/kijito-funes-l8.jsonl)
+
+# ... or against the hosted service, with a key (memory.read + memory.write) in a file only you can read.
+# A hosted account may write 60 memories and run 60 recalls a minute, so pace both:
+python scripts/kijito_ingest.py --data data --set sharegpt-en --base-url https://api.kijito.ai \
+  --idmap out/sg-idmap.jsonl --api-key-file kijito.key --per-minute 60
+python scripts/kijito_ask.py --questions data/sharegpt/questions-en.jsonl --idmap out/sg-idmap.jsonl \
+  --base-url https://api.kijito.ai --api-key-file kijito.key --limit 8 --hits out/kijito-sg-l8.jsonl --per-minute 50
+(cd data && python3 score.py sharegpt/questions-en.jsonl ../out/kijito-sg-l8.jsonl)
 ```
 
 Ask against a copy of the post-ingest database for each arm: recall updates access counts, which later
-questions would otherwise see. Our ingests of funes-memory took 74 to 83 minutes on the Mac.
+questions would otherwise see. On the hosted service, that means a fresh account for each arm (an agent can
+sign one up with `POST https://api.kijito.ai/api/agent-signup`, see https://kijito.ai/skill.md). Our ingests of
+funes-memory took 74 to 83 minutes on the Mac. On the hosted service, sharegpt-en (6,738 memories) took 2 h 24 min
+(8,610 s); funes-memory (38,703 memories) would take about eleven hours and needs more than the free plan's 10,000-memory
+cap, so ask us first.
 
 Mnemosyne (from a separate virtual environment):
 
