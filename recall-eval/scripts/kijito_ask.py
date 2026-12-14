@@ -1,7 +1,7 @@
 """Ask each recall-eval question through kijito_recall and write the hits file score.py reads.
 
 usage: kijito_ask.py --questions Q.jsonl --idmap IDMAP.jsonl --base-url URL --limit 8 --hits OUT.jsonl
-                     [--raw RAW.jsonl] [--api-key-file F]
+                     [--raw RAW.jsonl] [--api-key-file F] [--per-minute 50]
 
 Each question is asked once, verbatim, in file order, as an agent calls it: an MCP `tools/call` of
 `kijito_recall` with arguments {query, limit} at <base-url>/mcp/. A hit is one memory line (`- [id] ...`) of
@@ -9,18 +9,55 @@ the reply, in reply order, and it shows the one message the memory was made from
 the MCP text the caller receives (preamble, headers and full memory content).
 
 --raw keeps every reply text (large: about 13 MB for funes-memory at limit 8).
+
+Against the hosted service, pass --per-minute 50: a hosted account may run 60 recalls a minute. If the service
+still refuses a recall for the rate limit, the script waits a minute and asks the same question again; a refused
+recall was not carried out, so the retry is the question's only answer. Any other error stops the run.
 """
 import argparse
 import json
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 
 from common import read_key
 
 UA = "Mozilla/5.0 (recall-eval harness)"
 LINE = re.compile(r"^- \[(\d+)\]", re.M)
+
+
+RATE_LIMITED = "Rate limit exceeded"
+MAX_RETRIES = 10
+
+
+def ask(url, body, headers, qid):
+    """One recall. Retried only when the service refused it for the rate limit (an MCP error naming it, or an
+    HTTP 429/503 with Retry-After), since a refused recall was not carried out. Returns (reply, seconds, text)."""
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
+    for attempt in range(MAX_RETRIES + 1):
+        s = time.time()
+        try:
+            res = json.load(urllib.request.urlopen(req, timeout=600))
+        except urllib.error.HTTPError as e:
+            retry_after = e.headers.get("Retry-After")
+            if attempt < MAX_RETRIES and e.code in (429, 503) and retry_after and retry_after.isdigit():
+                print(f"{qid}: HTTP {e.code}, retrying in {retry_after}s", flush=True)
+                time.sleep(int(retry_after) + 1)
+                continue
+            raise SystemExit(f"{qid}: HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}")
+        dt = time.time() - s
+        r = res.get("result") or {}
+        text = "".join(c.get("text", "") for c in r.get("content", []) if c.get("type") == "text")
+        if r.get("isError") and RATE_LIMITED in text and attempt < MAX_RETRIES:
+            print(f"{qid}: {text.strip()[:120]} Retrying in 61s.", flush=True)
+            time.sleep(61)
+            continue
+        if res.get("error") or r.get("isError"):
+            raise SystemExit(f"{qid}: recall error {json.dumps(res)[:500]}")
+        return res, dt, text
+    raise SystemExit(f"{qid}: still rate limited after {MAX_RETRIES} retries")
 
 
 def main():
@@ -32,6 +69,8 @@ def main():
     ap.add_argument("--hits", required=True)
     ap.add_argument("--raw")
     ap.add_argument("--api-key-file", help="a file holding a key with memory.read (omit for a local daemon)")
+    ap.add_argument("--per-minute", type=int, default=0,
+                    help="ask at most this many questions a minute (50 for a hosted account; omit locally)")
     a = ap.parse_args()
     key = read_key(a.api_key_file)
 
@@ -47,17 +86,14 @@ def main():
     out = open(a.hits, "w", encoding="utf-8")
     raw = open(a.raw, "w", encoding="utf-8") if a.raw else None
     t0 = time.time()
+    last = None
     for n, q in enumerate(questions):
         body = {"jsonrpc": "2.0", "id": n, "method": "tools/call",
                 "params": {"name": "kijito_recall", "arguments": {"query": q["question"], "limit": a.limit}}}
-        req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
-        s = time.time()
-        res = json.load(urllib.request.urlopen(req, timeout=600))
-        dt = time.time() - s
-        r = res.get("result") or {}
-        if res.get("error") or r.get("isError"):
-            raise SystemExit(f"{q['id']}: recall error {json.dumps(res)[:500]}")
-        text = "".join(c.get("text", "") for c in r.get("content", []) if c.get("type") == "text")
+        if a.per_minute > 0 and last is not None:
+            time.sleep(max(0.0, last + 60.0 / a.per_minute - time.time()))
+        res, dt, text = ask(url, body, headers, q["id"])
+        last = time.time()
         ids = [int(x) for x in LINE.findall(text)]
         unknown = [i for i in ids if i not in idmap]
         if unknown:

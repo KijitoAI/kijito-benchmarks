@@ -21,6 +21,7 @@ arm64, macOS 26.7), between 2026-12-11 and 2026-12-14.
 | engine (headline) | Kijito `main` at `a1beec18` (committed 2026-12-12 UTC), the build `api.kijito.ai/api/version` reported on 2026-12-14. It includes M666 (commit `b014d80b`), the change described under "The limit finding" in the README |
 | engine (before M666) | Kijito at `600b6b0c` (committed 2026-12-10 UTC), what production ran when the first measurement was made |
 | how it ran | a local single-user daemon from a source tree of that commit, no auth, no hosted service, plaintext storage |
+| hosted arm (sharegpt-en only) | `api.kijito.ai` serving `a1beec18` (its `/api/version` before and after the run, 2026-12-14 17:33-20:00 UTC), graph database `0.17.2.post29+kijito` on Linux x86_64, a fresh free account created through `POST /api/agent-signup`, encrypted storage, the account's default recall settings (dense) |
 | Python | 3.13.13 |
 | embedder | `ibm-granite/granite-embedding-english-r2`, 768-d, as a static int8 ONNX export (`granite-embedding-english-r2.static-int8.onnx`, sha256 `1039d6197f6aaf959b7744115ef2f2aacb8ca8664ce5878ad18c529d9eace8fd`): the file our deployment records name as production's. Inputs truncated at 512 tokens. This export is Kijito's own and is not published |
 | onnxruntime | 1.27.0 (CPU) |
