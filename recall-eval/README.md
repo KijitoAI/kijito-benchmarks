@@ -28,8 +28,24 @@ by the dataset's official `score.py`. Every row links to its hits file and score
 † Mnemosyne's `recall()` cuts each returned memory to 500 characters, so its reply sizes are not comparable
 with the others. The harness credits a hit for the whole message, so the cut costs it nothing on found@8.
 
+funes, the memory tool recall-eval was written to test, is not in the table above because we did not run it.
+Its scores on these sets are published in
+[dacorvo/funes-recall-eval](https://huggingface.co/datasets/dacorvo/funes-recall-eval) (measured 2026-12-04 and
+2026-12-10, scored by the same `score.py`). funes counts a question as found when the answer shows either in a
+hit or in the turns it prints around each hit; Kijito, Mnemosyne and BM25 return only the message itself. So the
+comparable number is funes's "found@8, hit only". Its card also says recall-eval's questions were written to test
+funes, which was tuned against them, so its scores are not a blind test, and that a gap of a few questions is
+within noise.
+
+| funes 1.14.0 (published runs, not ours) | found@8 | found@8, hit only | reply chars, median |
+|---|---:|---:|---:|
+| reranker on (the release) | 196 | 159 | 19.4k |
+| reranker off | 170 | 125 | 20.0k |
+
 **Kijito finds 128 of 240 (53.3%).** That is above plain BM25 (112) and above Mnemosyne's best arm (115),
-and below BM25 reranked by a cross-encoder (140). Kijito's replies are also the largest here: its median
+and below BM25 reranked by a cross-encoder (140). It is below funes with its reranker (159 counting the hit
+alone, 196 counting the turns around it) and level with funes without its reranker (125 counting the hit
+alone); Kijito ran without its reranker. Kijito's replies are also the largest here: its median
 reply at limit 8 is 43k characters, against 20k for the reranker row, because Kijito returns full message
 content and the fix described below lets more long messages into the top 8.
 
@@ -49,8 +65,11 @@ A control set of clean programming chats with no tool calls.
 | Kijito `600b6b0c` (before M666), dense, limit 8 [hits](results/sharegpt-en/kijito-600b6b0c-dense-limit8/) | 37 | 95 | 97 | 0.614 | 7,412 |
 
 The dataset card's best MRR on this set is `Qwen/Qwen3-Reranker-0.6B` over BM25's first 30 (found@8 97,
-MRR 0.694); we did not run it. Kijito finds the most questions here, and the best rerankers rank the first
-answer higher (MRR).
+MRR 0.694); we did not run it. Of the rows above, Kijito finds the most questions here, and the best rerankers
+rank the first answer higher (MRR). The published funes runs report 99 for funes 1.14.0 (98 counting the hit alone, MRR
+0.699) and 96 (95) with its reranker off, on the same set and scorer
+([dacorvo/funes-recall-eval](https://huggingface.co/datasets/dacorvo/funes-recall-eval); see the note under
+funes-memory on how its count differs).
 
 The hosted row is the same build on `api.kijito.ai`, run with the same scripts on a fresh free account on
 2026-12-14 (encrypted storage, default recall settings). It found the same 98 questions as the local run, with
