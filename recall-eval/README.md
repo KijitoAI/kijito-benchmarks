@@ -18,12 +18,22 @@ by the dataset's official `score.py`. Every row links to its hits file and score
 | system | hit@1 | hit@5 | found@8 | MRR | reply chars, median |
 |---|---:|---:|---:|---:|---:|
 | BM25, first 30 reranked by `BAAI/bge-reranker-v2-m3` (dataset baseline) [hits](results/funes-memory/bm25-bge-reranker-v2-m3/) | 69 | 129 | 140 | 0.391 | 20,428 |
+| Kijito `341619f3` (M663, merged as `826c1448`), keyword search on (hybrid), graph database post29, limit 8 ‡ [hits](results/funes-memory/kijito-341619f3-hybrid-post29-limit8/) | 53 | 108 | 132 | 0.315 | 31,628 |
+| Kijito `1d7416de`, keyword search on (hybrid), graph database post29, limit 8 ‡ [hits](results/funes-memory/kijito-1d7416de-hybrid-post29-limit8/) | 52 | 106 | 129 | 0.308 | 31,628 |
 | **Kijito `a1beec18`, dense, limit 8** [hits](results/funes-memory/kijito-a1beec18-dense-limit8/) | 47 | 105 | **128** | 0.295 | 43,251 |
-| Kijito `a1beec18`, keyword search on (hybrid), limit 8 [hits](results/funes-memory/kijito-a1beec18-hybrid-limit8/) | 49 | 102 | 122 | 0.292 | 33,570 |
+| Kijito `a1beec18`, keyword search on (hybrid), graph database post25, limit 8 ‡ [hits](results/funes-memory/kijito-a1beec18-hybrid-limit8/) | 49 | 102 | 122 | 0.292 | 33,570 |
 | Mnemosyne 4.0.0, best arm: default ranking, `remember(text, source="document")` [hits](results/funes-memory/mnemosyne-doc-default-k8/) | 38 | 99 | 115 | 0.263 | 4,000 † |
 | BM25 (SQLite FTS5, dataset baseline) [hits](results/funes-memory/bm25/) | 42 | 89 | 112 | 0.261 | 16,317 |
 | Kijito `600b6b0c` (before M666), dense, limit 8 [hits](results/funes-memory/kijito-600b6b0c-dense-limit8/) | 47 | 97 | 110 | 0.280 | 23,660 |
 | Mnemosyne 4.0.0, out-of-the-box `remember(text)` [hits](results/funes-memory/mnemosyne-default-k8/) | 37 | 79 | 98 | 0.231 | 4,000 † |
+
+‡ The hybrid rows use a local plaintext full-text index; hosted accounts use a blind keyword index, which was
+not measured here. The `a1beec18` hybrid row ran on graph database build post25, whose full-text query could
+not match a word containing a digit, `_` or `-`; on post29 (the build production runs) the current code
+(`1d7416de`) scores 129. Both builds also read a `?` or `*` in the question as a wildcard, so a question's last
+word matched only words exactly one character longer; Kijito change M663 (`341619f3`, merged as `826c1448`) removes them
+before the keyword search, which gives 132. Dense rows don't use the full-text index and score the same on
+both builds.
 
 † Mnemosyne's `recall()` cuts each returned memory to 500 characters, so its reply sizes are not comparable
 with the others. The harness credits a hit for the whole message, so the cut costs it nothing on found@8.
@@ -88,7 +98,9 @@ Each directory under [`results/`](results/) holds `hits.jsonl` (one line per que
 | funes-memory | `kijito-a1beec18-dense-limit8` | 128 | headline |
 | funes-memory | `kijito-a1beec18-dense-limit10` | 128 | the product's default limit; first 8 scored |
 | funes-memory | `kijito-a1beec18-dense-limit50` | 128 | first 8 scored |
-| funes-memory | `kijito-a1beec18-hybrid-limit8` / `-limit10` | 122 / 122 | keyword search on |
+| funes-memory | `kijito-341619f3-hybrid-post29-limit8` | 132 | keyword search on, graph database post29, M663 |
+| funes-memory | `kijito-1d7416de-hybrid-post29-limit8` | 129 | keyword search on, graph database post29 |
+| funes-memory | `kijito-a1beec18-hybrid-limit8` / `-limit10` | 122 / 122 | keyword search on, graph database post25 |
 | funes-memory | `kijito-600b6b0c-dense-limit8` / `10` / `15` / `20` / `30` / `50` | 110 / 115 / 121 / 119 / 123 / 128 | before M666: found@8 depended on the limit asked for |
 | funes-memory | `kijito-600b6b0c-dense-limit8-after-dream` | 110 | after one consolidation pass (4,643 topical and 38,692 temporal edges); unchanged |
 | funes-memory | `kijito-600b6b0c-hybrid-limit8` / `-limit10` | 115 / 117 | before M666, keyword search on |
@@ -166,7 +178,7 @@ to put rank 40 in the pool. In hybrid mode the dense list handed to rank fusion 
 
 The fix, Kijito change M666 (commit `b014d80b`, in `a1beec18`), floors the pool at 150 candidates and runs
 the dense list to depth 20 before fusion. On `a1beec18` the first 8 hits are identical at limits 8, 10 and 50
-for all 240 questions, so found@8 is 128 at each; hybrid gives identical first 8 hits, and 122, at limits 8
+for all 240 questions, so found@8 is 128 at each; hybrid (on post25) gives identical first 8 hits, and 122, at limits 8
 and 10. (The investigation behind the fix also found identical first 8 hits at limits 15, 20 and 30, on a
 test build carrying the same change.) sharegpt-en went from 97 to 98, with identical first 8 hits at limits
 8 and 10.
@@ -178,8 +190,10 @@ What the fix does not settle, stated plainly:
    127 at 600, 125 when every memory is scored). So the 128 is partly in-sample. The sharegpt-en gain (97 to
    98) was not tuned for.
 2. The first 8 hits are stable only up to limit 50 (150 / 3). Above that the pool grows again.
-3. On funes-memory, hybrid (122) now scores below dense (128): rank fusion with the keyword list costs
-   rather than helps on this set.
+3. On funes-memory, hybrid scored below dense (122 vs 128) on graph database post25. That came mostly from
+   the full-text build and a query defect, not from rank fusion: on post29, the build production runs, the
+   current code (`1d7416de`) scores 129, and 132 with M663's fix for `?` and `*` (see ‡ under the results table). These are
+   local plaintext-index runs, so they say nothing about the blind keyword index hosted accounts use.
 4. Reply size grew: the median reply at limit 8 went from 23,660 to 43,251 characters, because the larger
    pool lets more long messages into the top 8.
 
