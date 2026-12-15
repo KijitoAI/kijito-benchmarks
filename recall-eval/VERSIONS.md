@@ -26,7 +26,7 @@ arm64, macOS 26.7), between 2026-12-11 and 2026-12-14.
 | embedder | `ibm-granite/granite-embedding-english-r2`, 768-d, as a static int8 ONNX export (`granite-embedding-english-r2.static-int8.onnx`, sha256 `1039d6197f6aaf959b7744115ef2f2aacb8ca8664ce5878ad18c529d9eace8fd`): the file our deployment records name as production's. Inputs truncated at 512 tokens. This export is Kijito's own and is not published |
 | onnxruntime | 1.27.0 (CPU) |
 | numpy / tokenizers / transformers | 2.4.6 / 0.22.2 / 5.9.0 |
-| graph database | 0.17.1 from PyPI for the dense arms; Kijito's own build `0.17.2.post25+kijito` (macOS arm64) for the hybrid arms, because the PyPI build has no full-text index. Dense hits are byte-identical under both builds (checked on sharegpt-en) |
+| graph database | 0.17.1 from PyPI for the dense arms; Kijito's own build `0.17.2.post25+kijito` (macOS arm64) for the `a1beec18` and `600b6b0c` hybrid arms, because the PyPI build has no full-text index, and `0.17.2.post29+kijito.ga0aac53b6` (macOS arm64, the commit production's Linux build is made from) for the two post29 hybrid arms (2026-12-15). Dense hits are byte-identical under both builds (checked on sharegpt-en) |
 | pyarrow (ingest scripts) | 24.0.0 |
 | recall settings | production's recall settings as recorded in our deployment notes: the default (non-graph) recall engine, cross-encoder rerank off, keyword search off (dense) for the headline arm and on for the hybrid arms. Not re-read from the production server at run time |
 
